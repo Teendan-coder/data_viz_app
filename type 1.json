@@ -1,0 +1,8 @@
+{
+  "config": {
+    "type": "bar",
+    "x": "category",
+    "y": "value",
+    "title": "Sample A"
+  }
+}

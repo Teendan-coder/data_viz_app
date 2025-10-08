@@ -1,0 +1,30 @@
+{
+  "panels": [
+    {
+      "type": "bar",
+      "x": "category",
+      "y": "value",
+      "title": "lol"
+    },
+    {
+      "type": "line",
+      "x": "category",
+      "y": "value",
+      "title": "yee"
+    },
+    {
+      "type": "histogram",
+      "x": "category",
+      "y": "",
+      "title": "lol2"
+    },
+    {
+      "type": "bar",
+      "x": "category",
+      "y": "value",
+      "title": "pie"
+    }
+  ],
+  "rows": 2,
+  "cols": 2
+}
