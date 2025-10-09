@@ -1,22 +1,132 @@
-# gui/controls_panel.py
 from PyQt5.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, QPushButton,
                              QLabel, QComboBox, QLineEdit, QFileDialog,
-                             QTextEdit, QListWidget, QListWidgetItem, QSpinBox)
+                             QTextEdit, QListWidget, QSpinBox, QDialog,
+                             QColorDialog, QFormLayout, QMessageBox, QListWidgetItem)
 from PyQt5.QtCore import Qt
 import pandas as pd
+import uuid, os, json
 from core import data_loader, config_manager, export_manager, chart_generator
+
+TEMPLATE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'templates')
+if not os.path.exists(TEMPLATE_DIR):
+    os.makedirs(TEMPLATE_DIR, exist_ok=True)
+
+def _make_display_text(panel):
+    return f"{panel['type'].upper()} | X:{panel.get('x','')} Y:{panel.get('y','')} Title:{panel.get('title','')}"
+
+class PanelDialog(QDialog):
+    def __init__(self, parent=None, panel=None, df_columns=None):
+        super().__init__(parent)
+        self.setWindowTitle('Panel Editor')
+        self.setModal(True)
+        self.panel = panel or {}
+        self.df_columns = df_columns or []
+
+        self.layout = QVBoxLayout(self)
+        form = QFormLayout()
+
+        self.type_cb = QComboBox()
+        self.type_cb.addItems(['bar', 'line', 'histogram', 'pie'])
+        form.addRow(QLabel('Chart Type:'), self.type_cb)
+
+        self.x_input = QLineEdit(self.panel.get('x',''))
+        form.addRow(QLabel('X column:'), self.x_input)
+
+        self.y_input = QLineEdit(self.panel.get('y',''))
+        form.addRow(QLabel('Y column (not needed for histogram):'), self.y_input)
+
+        self.title_input = QLineEdit(self.panel.get('title',''))
+        form.addRow(QLabel('Title:'), self.title_input)
+
+        self.color_btn = QPushButton('Choose Color')
+        self.color_display = QLineEdit(self.panel.get('color',''))
+        self.color_display.setReadOnly(True)
+        color_h = QHBoxLayout()
+        color_h.addWidget(self.color_btn)
+        color_h.addWidget(self.color_display)
+        form.addRow(QLabel('Color:'), color_h)
+        self.color_btn.clicked.connect(self.choose_color)
+
+        self.style_cb = QComboBox()
+        self.style_cb.addItems(['whitegrid','darkgrid','white','ticks','dark'])
+        self.style_cb.setCurrentText(self.panel.get('style','whitegrid'))
+        form.addRow(QLabel('Style:'), self.style_cb)
+
+        self.xmin = QLineEdit(self.panel.get('xlim_min',''))
+        self.xmax = QLineEdit(self.panel.get('xlim_max',''))
+        self.ymin = QLineEdit(self.panel.get('ylim_min',''))
+        self.ymax = QLineEdit(self.panel.get('ylim_max',''))
+        form.addRow(QLabel('Xmin:'), self.xmin)
+        form.addRow(QLabel('Xmax:'), self.xmax)
+        form.addRow(QLabel('Ymin:'), self.ymin)
+        form.addRow(QLabel('Ymax:'), self.ymax)
+
+        self.layout.addLayout(form)
+
+        btn_h = QHBoxLayout()
+        self.ok = QPushButton('OK')
+        self.cancel = QPushButton('Cancel')
+        btn_h.addWidget(self.ok)
+        btn_h.addWidget(self.cancel)
+        self.layout.addLayout(btn_h)
+
+        self.ok.clicked.connect(self.accept)
+        self.cancel.clicked.connect(self.reject)
+
+        if panel:
+            self.type_cb.setCurrentText(panel.get('type','bar'))
+            self.x_input.setText(panel.get('x',''))
+            self.y_input.setText(panel.get('y',''))
+            self.title_input.setText(panel.get('title',''))
+            self.color_display.setText(panel.get('color',''))
+            self.style_cb.setCurrentText(panel.get('style','whitegrid'))
+            self.xmin.setText(str(panel.get('xlim_min','')))
+            self.xmax.setText(str(panel.get('xlim_max','')))
+            self.ymin.setText(str(panel.get('ylim_min','')))
+            self.ymax.setText(str(panel.get('ylim_max','')))
+
+    def choose_color(self):
+        col = QColorDialog.getColor()
+        if col.isValid():
+            self.color_display.setText(col.name())
+
+    def get_panel(self):
+        p = {
+            'type': self.type_cb.currentText(),
+            'x': self.x_input.text().strip(),
+            'y': self.y_input.text().strip(),
+            'title': self.title_input.text().strip(),
+            'color': self.color_display.text().strip(),
+            'style': self.style_cb.currentText(),
+        }
+        try:
+            p['xlim_min'] = float(self.xmin.text()) if self.xmin.text()!='' else None
+        except ValueError:
+            p['xlim_min'] = None
+        try:
+            p['xlim_max'] = float(self.xmax.text()) if self.xmax.text()!='' else None
+        except ValueError:
+            p['xlim_max'] = None
+        try:
+            p['ylim_min'] = float(self.ymin.text()) if self.ymin.text()!='' else None
+        except ValueError:
+            p['ylim_min'] = None
+        try:
+            p['ylim_max'] = float(self.ymax.text()) if self.ymax.text()!='' else None
+        except ValueError:
+            p['ylim_max'] = None
+        return p
 
 class ControlsPanel(QWidget):
     def __init__(self, chart_view, parent=None):
         super().__init__(parent)
         self.chart_view = chart_view
         self.df = pd.DataFrame()
-        # panels: list of panel specs (dict)
         self.panels = []
+        self.panel_map = {}
 
         main_layout = QVBoxLayout()
 
-        # File controls
         file_layout = QHBoxLayout()
         self.load_btn = QPushButton('Load CSV/Excel')
         self.load_btn.clicked.connect(self.load_file)
@@ -32,7 +142,6 @@ class ControlsPanel(QWidget):
 
         main_layout.addLayout(file_layout)
 
-        # Layout control (rows x cols)
         layout_layout = QHBoxLayout()
         layout_layout.addWidget(QLabel('Rows:'))
         self.rows_spin = QSpinBox()
@@ -48,12 +157,13 @@ class ControlsPanel(QWidget):
 
         main_layout.addLayout(layout_layout)
 
-        # Panel list and buttons
-        panel_header = QLabel('Panels (order = left->right, top->bottom):')
+        panel_header = QLabel('Panels (drag to reorder):')
         main_layout.addWidget(panel_header)
 
         pnl_layout = QHBoxLayout()
         self.panel_list = QListWidget()
+        self.panel_list.setDragDropMode(QListWidget.InternalMove)
+        self.panel_list.model().rowsMoved.connect(self.on_panels_reordered)
         pnl_layout.addWidget(self.panel_list)
 
         pnl_buttons = QVBoxLayout()
@@ -61,35 +171,26 @@ class ControlsPanel(QWidget):
         self.add_panel_btn.clicked.connect(self.add_panel_dialog)
         pnl_buttons.addWidget(self.add_panel_btn)
 
+        self.edit_panel_btn = QPushButton('Edit Selected')
+        self.edit_panel_btn.clicked.connect(self.edit_selected_panel)
+        pnl_buttons.addWidget(self.edit_panel_btn)
+
         self.remove_panel_btn = QPushButton('Remove Selected')
         self.remove_panel_btn.clicked.connect(self.remove_selected_panel)
         pnl_buttons.addWidget(self.remove_panel_btn)
 
-        self.edit_panel_btn = QPushButton('Edit Selected')
-        self.edit_panel_btn.clicked.connect(self.edit_selected_panel)
-        pnl_buttons.addWidget(self.edit_panel_btn)
+        self.save_template_btn = QPushButton('Save Template')
+        self.save_template_btn.clicked.connect(self.save_template)
+        pnl_buttons.addWidget(self.save_template_btn)
+
+        self.load_template_btn = QPushButton('Load Template')
+        self.load_template_btn.clicked.connect(self.load_template)
+        pnl_buttons.addWidget(self.load_template_btn)
 
         pnl_buttons.addStretch()
         pnl_layout.addLayout(pnl_buttons)
         main_layout.addLayout(pnl_layout)
 
-        # Quick inputs for small edits (X, Y, Title)
-        quick_layout = QHBoxLayout()
-        quick_layout.addWidget(QLabel('X:'))
-        self.x_input = QLineEdit()
-        quick_layout.addWidget(self.x_input)
-
-        quick_layout.addWidget(QLabel('Y:'))
-        self.y_input = QLineEdit()
-        quick_layout.addWidget(self.y_input)
-
-        quick_layout.addWidget(QLabel('Title:'))
-        self.title_input = QLineEdit()
-        quick_layout.addWidget(self.title_input)
-
-        main_layout.addLayout(quick_layout)
-
-        # Plot and Export buttons
         action_layout = QHBoxLayout()
         self.plot_multi_btn = QPushButton('Plot Multi')
         self.plot_multi_btn.clicked.connect(self.plot_multi)
@@ -101,7 +202,6 @@ class ControlsPanel(QWidget):
 
         main_layout.addLayout(action_layout)
 
-        # Data preview
         self.preview = QTextEdit()
         self.preview.setReadOnly(True)
         main_layout.addWidget(QLabel('Data preview (first 10 rows):'))
@@ -122,80 +222,116 @@ class ControlsPanel(QWidget):
                 self.preview.setPlainText(f'Error loading file: {e}')
 
     def add_panel_dialog(self):
-        """
-        Simple inline dialog using the quick inputs:
-        - User chooses chart type from a mini combobox that we show inline (for simplicity).
-        """
-        # Build a minimal inline panel-editor widget popped as a dialog would be better,
-        # but for brevity we re-use the quick inputs: user must fill X, Y and Title, and choose type.
-        # To simplify, open a QFileDialog for selecting type is not appropriate; instead present a small modal approach.
-        # Here we'll open a simple input sequence: ask chart type via QComboBox in a temporary widget.
-        from PyQt5.QtWidgets import QDialog, QVBoxLayout, QComboBox, QPushButton, QMessageBox
+        dlg = PanelDialog(self, df_columns=list(self.df.columns) if hasattr(self.df, 'columns') else None)
+        if dlg.exec_():
+            panel = dlg.get_panel()
+            if not self._validate_panel_columns(panel):
+                return
+            panel_id = str(uuid.uuid4())
+            panel['id'] = panel_id
+            panel['xlim'] = (panel.pop('xlim_min'), panel.pop('xlim_max')) if panel.get('xlim_min') is not None or panel.get('xlim_max') is not None else None
+            panel['ylim'] = (panel.pop('ylim_min'), panel.pop('ylim_max')) if panel.get('ylim_min') is not None or panel.get('ylim_max') is not None else None
+            self.panels.append(panel)
+            self.panel_map[panel_id] = panel
+            item = QListWidgetItem(_make_display_text(panel))
+            item.setData(Qt.UserRole, panel_id)
+            self.panel_list.addItem(item)
 
-        dlg = QDialog(self)
-        dlg.setWindowTitle('Add Panel')
-        layout = QVBoxLayout(dlg)
+    def edit_selected_panel(self):
+        idx = self.panel_list.currentRow()
+        if idx < 0:
+            return
+        item = self.panel_list.item(idx)
+        pid = item.data(Qt.UserRole)
+        panel = self.panel_map.get(pid)
+        dlg = PanelDialog(self, panel=panel, df_columns=list(self.df.columns) if hasattr(self.df, 'columns') else None)
+        if dlg.exec_():
+            new_panel = dlg.get_panel()
+            if not self._validate_panel_columns(new_panel):
+                return
+            new_panel['id'] = pid
+            new_panel['xlim'] = (new_panel.pop('xlim_min'), new_panel.pop('xlim_max')) if new_panel.get('xlim_min') is not None or new_panel.get('xlim_max') is not None else None
+            new_panel['ylim'] = (new_panel.pop('ylim_min'), new_panel.pop('ylim_max')) if new_panel.get('ylim_min') is not None or new_panel.get('ylim_max') is not None else None
+            self.panel_map[pid] = new_panel
+            item.setText(_make_display_text(new_panel))
 
-        layout.addWidget(QLabel('Chart Type:'))
-        type_combo = QComboBox()
-        type_combo.addItems(['bar', 'line', 'histogram', 'pie'])
-        layout.addWidget(type_combo)
+    def remove_selected_panel(self):
+        idx = self.panel_list.currentRow()
+        if idx >= 0:
+            item = self.panel_list.takeItem(idx)
+            pid = item.data(Qt.UserRole)
+            if pid in self.panel_map:
+                del self.panel_map[pid]
+            self.panels = [p for p in self.panels if p.get('id') != pid]
 
-        layout.addWidget(QLabel('X column (for histogram put the column name):'))
-        x_line = QLineEdit()
-        layout.addWidget(x_line)
+    def _validate_panel_columns(self, panel):
+        cols = list(self.df.columns) if hasattr(self.df, 'columns') else []
+        ctype = panel.get('type')
+        x = panel.get('x')
+        y = panel.get('y')
+        if ctype in ['bar','line','pie']:
+            if not x or x not in cols:
+                QMessageBox.warning(self, 'Validation Error', f"X column '{x}' not found in dataset.")
+                return False
+        if ctype in ['bar','line','pie']:
+            if not y or y not in cols:
+                QMessageBox.warning(self, 'Validation Error', f"Y column '{y}' not found in dataset.")
+                return False
+        if ctype == 'histogram':
+            if not x or x not in cols:
+                QMessageBox.warning(self, 'Validation Error', f"Column '{x}' not found for histogram.")
+                return False
+        return True
 
-        layout.addWidget(QLabel('Y column (not required for histogram):'))
-        y_line = QLineEdit()
-        layout.addWidget(y_line)
+    def _sync_panels_from_listwidget(self):
+        new_panels = []
+        for i in range(self.panel_list.count()):
+            item = self.panel_list.item(i)
+            pid = item.data(Qt.UserRole)
+            if pid in self.panel_map:
+                new_panels.append(self.panel_map[pid])
+        self.panels = new_panels
 
-        layout.addWidget(QLabel('Panel Title:'))
-        t_line = QLineEdit()
-        layout.addWidget(t_line)
+    def plot_multi(self):
+        if not hasattr(self, 'df') or self.df is None or self.df.empty:
+            self.preview.setPlainText('Load a dataset first.')
+            return
+        self._sync_panels_from_listwidget()
+        count = len(self.panels)
+        if count == 0:
+            self.preview.setPlainText('Add at least one panel.')
+            return
+        rows = self.rows_spin.value()
+        cols = self.cols_spin.value()
+        if count > rows * cols:
+            cols = max(1, cols)
+            rows = -(-count // cols)
+            self.rows_spin.setValue(rows)
 
-        btn_layout = QHBoxLayout()
-        ok = QPushButton('Add')
-        cancel = QPushButton('Cancel')
-        btn_layout.addWidget(ok)
-        btn_layout.addWidget(cancel)
-        layout.addLayout(btn_layout)
+        panels_to_plot = []
+        for p in self.panels:
+            plot_func, kwargs = self._resolve_plot_function_and_kwargs(p)
+            if p.get('color'):
+                kwargs['color'] = p.get('color')
+            if p.get('style'):
+                kwargs['style'] = p.get('style')
+            if p.get('xlim'):
+                kwargs['xlim'] = p.get('xlim')
+            if p.get('ylim'):
+                kwargs['ylim'] = p.get('ylim')
+            panels_to_plot.append({'plot_func': plot_func, 'kwargs': kwargs})
 
-        def do_add():
-            ctype = type_combo.currentText()
-            x = x_line.text().strip()
-            y = y_line.text().strip()
-            title = t_line.text().strip()
-            # create panel spec
-            panel = {'type': ctype, 'x': x, 'y': y, 'title': title}
-            self._append_panel(panel)
-            dlg.accept()
-
-        ok.clicked.connect(do_add)
-        cancel.clicked.connect(dlg.reject)
-
-        dlg.exec_()
-
-    def _append_panel(self, panel):
-        """Internal: append to panels list and update list widget"""
-        # attach actual function and kwargs mapping now
-        plot_func, kwargs = self._resolve_plot_function_and_kwargs(panel)
-        panel_entry = {'type': panel['type'], 'x': panel.get('x',''), 'y': panel.get('y',''), 'title': panel.get('title',''),
-                       'plot_func': plot_func, 'kwargs': kwargs}
-        self.panels.append(panel_entry)
-        display_text = f"{panel_entry['type'].upper()} | X:{panel_entry['x']} Y:{panel_entry['y']} Title:{panel_entry['title']}"
-        self.panel_list.addItem(display_text)
+        try:
+            self.chart_view.render_multi(panels_to_plot, self.df, nrows=rows, ncols=cols)
+        except Exception as e:
+            self.preview.setPlainText(f'Error plotting multi: {e}')
 
     def _resolve_plot_function_and_kwargs(self, panel):
-        """
-        Map panel dict to the actual plot function in core.chart_generator and build kwargs.
-        """
         ctype = panel.get('type')
         x = panel.get('x','')
         y = panel.get('y','')
         title = panel.get('title','')
-
         kwargs = {}
-        # chart_generator functions expect signature: plot_x(ax, df, x_col, y_col?, title=...)
         if ctype == 'bar':
             plot_func = chart_generator.plot_bar
             kwargs = {'x_col': x, 'y_col': y, 'title': title}
@@ -209,46 +345,9 @@ class ControlsPanel(QWidget):
             plot_func = chart_generator.plot_pie
             kwargs = {'labels_col': x, 'values_col': y, 'title': title}
         else:
-            # fallback: line
             plot_func = chart_generator.plot_line
             kwargs = {'x_col': x, 'y_col': y, 'title': title}
         return plot_func, kwargs
-
-    def remove_selected_panel(self):
-        idx = self.panel_list.currentRow()
-        if idx >= 0 and idx < len(self.panels):
-            self.panels.pop(idx)
-            self.panel_list.takeItem(idx)
-
-    def edit_selected_panel(self):
-        idx = self.panel_list.currentRow()
-        if idx < 0 or idx >= len(self.panels):
-            return
-        # Load panel into quick inputs for editing
-        p = self.panels[idx]
-        self.x_input.setText(p.get('x',''))
-        self.y_input.setText(p.get('y',''))
-        self.title_input.setText(p.get('title',''))
-        # After edit, user should click "Add Panel" to add a new panel based on inputs, then remove the old one.
-        # (For brevity, full modal edit flow is not implemented.)
-        # Inform user
-        from PyQt5.QtWidgets import QMessageBox
-        QMessageBox.information(self, "Edit Panel",
-                                "Loaded selected panel into quick fields. Edit X/Y/Title then click 'Add Panel' to add new panel. Remove old panel manually.")
-
-    def plot_multi(self):
-        if self.df is None or self.df.empty:
-            self.preview.setPlainText('Load a dataset first.')
-            return
-        nrows = self.rows_spin.value()
-        ncols = self.cols_spin.value()
-        # call chart_view.render_multi with panels list
-        # panels already store plot_func and kwargs
-        try:
-            # ensure we have df as pandas DataFrame
-            self.chart_view.render_multi(self.panels, self.df, nrows=nrows, ncols=ncols)
-        except Exception as e:
-            self.preview.setPlainText(f'Error plotting multi: {e}')
 
     def export_figure(self):
         path, _ = QFileDialog.getSaveFileName(self, 'Save Figure', '', 'PNG Files (*.png);;PDF Files (*.pdf)')
@@ -262,7 +361,8 @@ class ControlsPanel(QWidget):
     def save_config(self):
         path, _ = QFileDialog.getSaveFileName(self, 'Save Config', '', 'JSON Files (*.json)')
         if path:
-            cfg = {'panels': [{'type': p['type'], 'x': p['x'], 'y': p['y'], 'title': p['title']} for p in self.panels],
+            cfg = {'panels': [{'type': p['type'], 'x': p.get('x',''), 'y': p.get('y',''), 'title': p.get('title',''),
+                               'color': p.get('color',''), 'style': p.get('style',''), 'xlim': p.get('xlim'), 'ylim': p.get('ylim')} for p in self.panels],
                    'rows': self.rows_spin.value(), 'cols': self.cols_spin.value()}
             try:
                 config_manager.save_config(path, cfg)
@@ -275,11 +375,67 @@ class ControlsPanel(QWidget):
             try:
                 cfg = config_manager.load_config(path)
                 self.panels = []
+                self.panel_map = {}
                 self.panel_list.clear()
                 for p in cfg.get('panels', []):
-                    self._append_panel(p)
+                    pid = str(uuid.uuid4())
+                    p['id'] = pid
+                    if p.get('xlim'):
+                        p['xlim_min'] = p['xlim'][0] if p['xlim'] else None
+                        p['xlim_max'] = p['xlim'][1] if p['xlim'] else None
+                    if p.get('ylim'):
+                        p['ylim_min'] = p['ylim'][0] if p['ylim'] else None
+                        p['ylim_max'] = p['ylim'][1] if p['ylim'] else None
+                    self.panel_map[pid] = p
+                    self.panels.append(p)
+                    item = QListWidgetItem(_make_display_text(p))
+                    item.setData(Qt.UserRole, pid)
+                    self.panel_list.addItem(item)
                 self.rows_spin.setValue(cfg.get('rows',1))
                 self.cols_spin.setValue(cfg.get('cols',1))
                 self.preview.setPlainText('Config loaded. Click Plot Multi to render.')
             except Exception as e:
                 self.preview.setPlainText(f'Error loading config: {e}')
+
+    def save_template(self):
+        name, _ = QFileDialog.getSaveFileName(self, 'Save Template As', TEMPLATE_DIR, 'JSON Files (*.json)')
+        if name:
+            try:
+                tpl = {'panels': [{'type': p['type'], 'x': p.get('x',''), 'y': p.get('y',''), 'title': p.get('title',''),
+                                  'color': p.get('color',''), 'style': p.get('style',''), 'xlim': p.get('xlim'), 'ylim': p.get('ylim')} for p in self.panels]}
+                with open(name, 'w') as f:
+                    json.dump(tpl, f, indent=2)
+                self.preview.setPlainText(f'Template saved to {name}')
+            except Exception as e:
+                self.preview.setPlainText(f'Error saving template: {e}')
+
+    def load_template(self):
+        path, _ = QFileDialog.getOpenFileName(self, 'Load Template', TEMPLATE_DIR, 'JSON Files (*.json)')
+        if path:
+            try:
+                with open(path, 'r') as f:
+                    tpl = json.load(f)
+                self.panels = []
+                self.panel_map = {}
+                self.panel_list.clear()
+                for p in tpl.get('panels', []):
+                    pid = str(uuid.uuid4())
+                    p['id'] = pid
+                    self.panel_map[pid] = p
+                    self.panels.append(p)
+                    item = QListWidgetItem(_make_display_text(p))
+                    item.setData(Qt.UserRole, pid)
+                    self.panel_list.addItem(item)
+                self.preview.setPlainText(f'Template loaded from {path}')
+            except Exception as e:
+                self.preview.setPlainText(f'Error loading template: {e}')
+    def on_panels_reordered(self, parent, start, end, destination, row):
+        """Syncs internal panel list and map after drag-and-drop reorder in QListWidget."""
+        self._sync_panels_from_listwidget()
+        # Optional: print debug confirmation in your preview box
+        try:
+            order = [self.panel_list.item(i).text() for i in range(self.panel_list.count())]
+            self.preview.setPlainText(f"Reordered panels:\n" + "\n".join(order))
+        except Exception:
+            pass
+

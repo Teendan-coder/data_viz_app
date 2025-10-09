@@ -1,13 +1,12 @@
-from PyQt5.QtWidgets import QMainWindow, QWidget, QHBoxLayout, QApplication
+from PyQt5.QtWidgets import QMainWindow, QWidget, QHBoxLayout
 from .chart_view import ChartView
 from .controls_panel import ControlsPanel
-import sys
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle('Data Visualization App (Prototype)')
-        self.setGeometry(100, 100, 1100, 700)
+        self.setGeometry(100, 100, 1200, 800)
 
         central = QWidget()
         layout = QHBoxLayout(central)
@@ -18,10 +17,6 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.controls, 2)
         layout.addWidget(self.chart_view, 5)
 
-        self.setCentralWidget(central)
+        self.chart_view.setMinimumSize(640, 480)
 
-if __name__ == '__main__':
-    app = QApplication(sys.argv)
-    w = MainWindow()
-    w.show()
-    sys.exit(app.exec_())
+        self.setCentralWidget(central)
