@@ -1,3 +1,11 @@
+import sys, os
+
+# --- Fix for Streamlit Cloud imports ---
+# This ensures Python can find the "core" module when running in Streamlit Cloud
+current_dir = os.path.dirname(os.path.abspath(__file__))
+project_root = os.path.abspath(os.path.join(current_dir, ".."))  # go up one level
+sys.path.insert(0, project_root)
+
 from core import data_loader, chart_generator, export_manager, config_manager
 
 # data_viz_app/web_app/streamlit_app.py
