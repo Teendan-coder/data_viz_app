@@ -4,3 +4,4 @@ matplotlib
 seaborn
 pyqt5
 openpyxl
+streamlit
