@@ -1,49 +1,47 @@
-from PyQt5.QtWidgets import QWidget, QVBoxLayout, QSizePolicy
+# data_viz_app/gui/chart_view.py  (or wherever your ChartView class is)
+import matplotlib.pyplot as plt
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
-from matplotlib.figure import Figure
 
 class ChartView(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.figure = Figure(constrained_layout=True)
+        self.figure, self.ax = plt.subplots(figsize=(6,4))
         self.canvas = FigureCanvas(self.figure)
-        self.canvas.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.canvas.updateGeometry()
-
-        layout = QVBoxLayout()
+        layout = QVBoxLayout(self)
         layout.addWidget(self.canvas)
-        layout.setContentsMargins(4,4,4,4)
-        self.setLayout(layout)
 
-    def _compute_figsize(self, nrows, ncols, per_panel=(4,3)):
-        pw, ph = per_panel
-        width = max(6, ncols * pw)
-        height = max(4, nrows * ph)
-        return (width, height)
-
-    def render_single(self, plot_func, df, **kwargs):
-        self.figure.clear()
-        ax = self.figure.add_subplot(111)
-        plot_func(ax, df, **kwargs)
-        self.canvas.draw_idle()
-
-    def render_multi(self, panels, df, nrows=1, ncols=1):
-        figsize = self._compute_figsize(nrows, ncols, per_panel=(4,3))
+    def render_multi(self, panels_to_plot, df, nrows=1, ncols=1, sharex=False, sharey=False):
+        """
+        panels_to_plot: list of {'plot_func': function, 'kwargs': dict}
+        df: pandas.DataFrame
+        """
+        # compute a reasonable figsize; tweak as needed
+        per_panel_w, per_panel_h = 4.0, 3.0
+        figsize = (per_panel_w * ncols, per_panel_h * nrows)
         self.figure.set_size_inches(figsize, forward=True)
-        self.figure.clear()
-        axes = self.figure.subplots(nrows=nrows, ncols=ncols, squeeze=False)
-        axes_list = [ax for row in axes for ax in row]
-        for i, ax in enumerate(axes_list):
-            if i < len(panels):
-                p = panels[i]
-                plot_func = p.get('plot_func')
-                kwargs = p.get('kwargs', {})
-                try:
-                    plot_func(ax, df, **kwargs)
-                except Exception as e:
-                    ax.clear()
-                    ax.text(0.5, 0.5, f'Error plotting panel {i+1}:\\n{e}',
-                            ha='center', va='center', wrap=True)
-            else:
-                ax.set_visible(False)
-        self.canvas.draw_idle()
+        self.figure.clf()
+        axes = self.figure.subplots(nrows=nrows, ncols=ncols, squeeze=False, sharex=sharex, sharey=sharey)
+
+        total = len(panels_to_plot)
+        idx = 0
+        for r in range(nrows):
+            for c in range(ncols):
+                ax = axes[r][c]
+                if idx < total:
+                    task = panels_to_plot[idx]
+                    plot_func = task['plot_func']
+                    kwargs = dict(task.get('kwargs', {}))  # copy
+                    try:
+                        # PASS the df and ax to the plotting function
+                        plot_func(ax, df, **kwargs)
+                    except Exception as e:
+                        ax.clear()
+                        ax.text(0.5, 0.5, f'Plot error:\\n{e}', ha='center', va='center', wrap=True)
+                    idx += 1
+                else:
+                    ax.axis('off')
+        self.figure.tight_layout()
+        self.canvas.draw()
+        # store last figure for export
+        self.figure_canvas = self.canvas
+        self.figure_obj = self.figure

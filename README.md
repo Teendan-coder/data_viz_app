@@ -1,5 +1,4 @@
 Data Visualization App (Prototype)
-==================================
 This is a minimal, well-structured PyQt5 prototype for your final year project.
 It supports:
   - Loading CSV/Excel files
